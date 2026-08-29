@@ -287,7 +287,7 @@ function readDamage(value: StageResult): { detail: string; evidenceId?: string }
 }
 
 function isDamage(value: string) {
-  return !/^(none|no|not visible|none visible|no damage|undamaged)[.!\s]*$/i.test(value.trim());
+  return /split|torn|tear|fray|exposed|crack|broken|dent|scratch|hole|ripped|loose|detached|stain|damag|defect|open seam|seam separation/i.test(value.trim());
 }
 
 function humanize(value: string) {
