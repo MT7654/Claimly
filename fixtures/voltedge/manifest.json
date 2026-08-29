@@ -1,0 +1,13 @@
+{
+  "caseId": "demo-voltedge",
+  "fictional": true,
+  "listingUrl": "https://market.example/voltedge-powercore-x200",
+  "evidence": [
+    { "id": "LISTING-001", "type": "listing-screenshot", "filename": "voltedge-listing.png", "sha256": "fixture-38a54a1b" },
+    { "id": "ORDER-001", "type": "order-receipt", "filename": "order-confirmation.txt", "sha256": "fixture-94fd130d" },
+    { "id": "PHOTO-001", "type": "received-item-photo", "filename": "received-item.png", "sha256": "fixture-0c9a28f4" },
+    { "id": "PHOTO-002", "type": "received-item-photo", "filename": "model-label.png", "sha256": "fixture-474261c8" },
+    { "id": "PHOTO-003", "type": "received-item-photo", "filename": "package-contents.png", "sha256": "fixture-638cf592" }
+  ]
+}
+

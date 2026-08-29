@@ -1,0 +1,5 @@
+PHOTO-001: whole received item appears black.
+PHOTO-002: submitted label photograph visibly reads Model X100.
+PHOTO-003: package contents photograph shows the item and USB-C cable; a carrying pouch is not visible.
+Actual battery capacity cannot be established from photographs.
+
