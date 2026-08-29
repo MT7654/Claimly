@@ -133,7 +133,7 @@ Credentialed checks can consume sponsor resources. They are supplementary and no
 
 ## Failure semantics
 
-- Nosana missing/unavailable/invalid JSON → `mode: fallback`; deterministic candidates are retained for the evidence gate.
+- Nosana missing/unavailable/invalid JSON → `mode: fallback`; claim-specific `unable_to_verify` findings preserve the submitted evidence without substituting demo observations or asserting a discrepancy.
 - Daytona missing/unavailable → `mode: fallback`; local strict verification remains and no fake sandbox ID is generated.
 - Marketplace inaccessible → user uploads listing screenshots; no successful scrape is claimed.
 - One provider failing does not erase the other's successful receipt or preserved evidence.

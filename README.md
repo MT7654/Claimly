@@ -233,7 +233,7 @@ ARCHITECTURE.md                Decisions, reliability, limitations
 ## Failure semantics
 
 - Daytona unavailable → local verification remains, Daytona receipt is `fallback` and never exposes a fake sandbox ID.
-- Nosana unavailable → deterministic fallback findings are clearly labelled and still pass the evidence gate.
+- Nosana unavailable → clearly labelled claim-specific fallback findings keep the submitted evidence as `unable_to_verify`; no discrepancy is asserted and nothing enters the claim draft.
 - Marketplace inaccessible → listing screenshots are requested; retrieval is not claimed.
 - Provider partial failure → successful evidence is retained.
 - Unsupported finding → excluded from the generated complaint.

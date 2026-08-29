@@ -126,7 +126,7 @@ The product prepares factual evidence. Legal-rights lookup would vary by jurisdi
 - A photograph rarely proves an accessory was absent from the complete shipment.
 - Electrical capacity, internal defects and authenticity require evidence beyond ordinary photos.
 - No database, authentication, multi-device continuation, automated seller contact, or marketplace submission exists.
-- Hybrid fallback candidates use the controlled VoltEdge vocabulary and are not a substitute for live analysis of arbitrary evidence.
+- Hybrid fallback findings are claim-specific `unable_to_verify` records that preserve submitted evidence; they contain no demo fixture vocabulary and are not a substitute for live analysis of arbitrary evidence.
 
 ## Tracefall comparison
 
