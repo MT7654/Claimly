@@ -25,7 +25,7 @@ export async function runNosana(evidence: EvidenceItem[], request: Pick<ClaimReq
     const listing = evidence.filter((item) => item.type === "listing-screenshot" || item.type === "order-receipt");
     const received = evidence.filter((item) => item.type === "received-item-photo");
     const [listingStage, receivedStage] = await Promise.all([
-      inferStage(endpoint, "expected product", listing, "Extract the purchased or advertised product identity, brand or character, selected variant, colour, size, visible features and included items. Distinguish facts shown by an order receipt from facts shown by a listing screenshot. Use only supplied evidence IDs."),
+      inferStage(endpoint, "expected product", listing, "Extract the purchased or advertised product identity, brand or character, selected variant, colour, size, condition, visible features and included items. Distinguish facts shown by an order receipt from facts shown by a listing screenshot. Use only supplied evidence IDs."),
       inferStage(endpoint, "received product", received, "Inspect the visible product identity, brand or character, variant, colour, size, features, included items and any visible physical damage. Use cautious visual language and do not invent obscured text."),
     ]);
     const evidenceIds = evidence.map((item) => item.id);
@@ -51,7 +51,7 @@ export async function runNosana(evidence: EvidenceItem[], request: Pick<ClaimReq
 
 async function inferStage(endpoint: string, stage: string, evidence: EvidenceItem[], prompt: string): Promise<StageResult> {
   const images = evidence.map((item) => item.dataUrl?.split(",")[1]).filter((item): item is string => Boolean(item));
-  return infer(endpoint, `${stage.toUpperCase()} STAGE. ${prompt}\nEvidence IDs: ${evidence.map((item) => item.id).join(", ")}`, images);
+  return infer(endpoint, `${stage.toUpperCase()} STAGE. ${prompt}\nImages are supplied in the same order as these evidence IDs: ${evidence.map((item) => item.id).join(", ")}`, images);
 }
 
 async function inferText(endpoint: string, prompt: string, evidenceIds: string[]) { return infer(endpoint, prompt, [], findingsSchema(evidenceIds)); }
@@ -90,11 +90,14 @@ function normalizeFindings(result: StageResult): Finding[] {
   const allowed = new Set(["supported_discrepancy", "possible_discrepancy", "match", "unable_to_verify", "unsupported"]);
   return items.map((value, index) => {
     const item = (typeof value === "string" ? JSON.parse(value) : value) as Record<string, unknown>;
-    const classification = String(item.classification);
+    const rawCategory = String(item.category || "other");
+    const shifted = allowed.has(rawCategory);
+    const classification = shifted ? rawCategory : String(item.classification);
+    const category = shifted ? String(item.title || "other") : rawCategory;
     return {
-      id: String(item.id || `NOSANA-${String(index + 1).padStart(3, "0")}`),
-      title: String(item.title || item.category || "Product observation"),
-      category: String(item.category || "other"),
+      id: `NOSANA-${String(index + 1).padStart(3, "0")}`,
+      title: shifted ? humanize(category) : String(item.title || category || "Product observation"),
+      category,
       advertised: item.advertised == null ? null : String(item.advertised),
       observed: item.observed == null ? null : String(item.observed),
       classification: allowed.has(classification) ? classification as Finding["classification"] : "unsupported",
@@ -108,12 +111,76 @@ function normalizeFindings(result: StageResult): Finding[] {
 
 function reconcileStages(listing: StageResult, received: StageResult, discrepancy: StageResult, evidence: EvidenceItem[]): Finding[] {
   const modelFindings = normalizeFindings(discrepancy);
-  const listingId = evidence.find((item) => item.type === "listing-screenshot")?.id;
+  const listingId = evidence.find((item) => item.type === "listing-screenshot")?.id || evidence.find((item) => item.type === "order-receipt")?.id;
   const receivedItems = evidence.filter((item) => item.type === "received-item-photo");
   const wholeItemId = receivedItems[0]?.id;
   const labelId = receivedItems.find((item) => /label|model/i.test(item.filename))?.id || receivedItems[1]?.id || wholeItemId;
   const contentsId = receivedItems.find((item) => /content|package|accessor/i.test(item.filename))?.id || receivedItems.at(-1)?.id || wholeItemId;
   const output: Finding[] = [];
+
+  const advertisedCharacter = readString(listing, ["character_or_brand_name", "character", "brand_or_character", "selected_character"]);
+  const observedCharacter = readString(received, ["character_or_brand_name", "character", "brand_or_character", "observed_character"]);
+  if (advertisedCharacter && observedCharacter && listingId && labelId) {
+    const matches = normalize(advertisedCharacter) === normalize(observedCharacter);
+    output.push({
+      id: "FINDING-CHARACTER",
+      title: "Character / variant",
+      category: "variant",
+      advertised: advertisedCharacter,
+      observed: observedCharacter,
+      classification: matches ? "match" : "supported_discrepancy",
+      confidence: matches ? 94 : 97,
+      supportingEvidence: [listingId, labelId],
+      verificationStatus: "unsupported",
+      explanation: matches
+        ? `The expected-product and received-item evidence both identify ${advertisedCharacter}.`
+        : `The order or listing identifies ${advertisedCharacter}, while the received-item evidence identifies ${observedCharacter}.`,
+    });
+  }
+
+  const advertisedColours = readArray(listing, ["colors", "colours"]);
+  const observedColours = readArray(received, ["colors", "colours"]);
+  if (advertisedColours.length && observedColours.length && listingId && wholeItemId) {
+    const advertised = advertisedColours.join(", ");
+    const observed = observedColours.join(", ");
+    const matches = advertisedColours.some((value) => observedColours.some((candidate) => normalize(value) === normalize(candidate)));
+    output.push({
+      id: "FINDING-COLOURS",
+      title: "Colour",
+      category: "colour",
+      advertised,
+      observed,
+      classification: matches ? "match" : "supported_discrepancy",
+      confidence: 95,
+      supportingEvidence: [listingId, wholeItemId],
+      verificationStatus: "unsupported",
+      explanation: matches
+        ? `The expected and received evidence share the colour ${advertised}.`
+        : `The order or listing shows ${advertised}, while the received item appears ${observed}.`,
+    });
+  }
+
+  const condition = readString(listing, ["condition", "item_condition"]);
+  const damage = readDamage(received);
+  if (damage && listingId) {
+    const damageId = damage.evidenceId && evidence.some((item) => item.id === damage.evidenceId)
+      ? damage.evidenceId
+      : receivedItems.at(-1)?.id || wholeItemId;
+    if (damageId) output.push({
+      id: "FINDING-DAMAGE",
+      title: "Visible physical damage",
+      category: "visible_defect",
+      advertised: condition || "No damage indicated",
+      observed: damage.detail,
+      classification: condition && /new|undamaged/i.test(condition) ? "supported_discrepancy" : "possible_discrepancy",
+      confidence: 90,
+      supportingEvidence: condition ? [listingId, damageId] : [damageId],
+      verificationStatus: "unsupported",
+      explanation: condition && /new|undamaged/i.test(condition)
+        ? `The order identifies the item as ${condition}, while the submitted received-item photo appears to show ${damage.detail.toLowerCase()}.`
+        : `The submitted received-item photo appears to show ${damage.detail.toLowerCase()}.`,
+    });
+  }
 
   const advertisedModel = readString(listing, ["model", "advertisedProduct.model.value", "advertisedProduct.model"]);
   const observedModel = readString(received, ["model", "receivedProduct.model.observedValue", "receivedProduct.model"]);
@@ -194,11 +261,36 @@ function reconcileStages(listing: StageResult, received: StageResult, discrepanc
     }
   }
 
+  const expectedIds = new Set(evidence.filter((item) => item.type === "listing-screenshot" || item.type === "order-receipt").map((item) => item.id));
+  const receivedIds = new Set(receivedItems.map((item) => item.id));
   for (const finding of modelFindings) {
-    if (finding.classification !== "unsupported" && finding.supportingEvidence.length > 0 && !output.some((item) => item.category === finding.category)) output.push(finding);
+    const hasComparisonPath = finding.supportingEvidence.some((id) => expectedIds.has(id)) && finding.supportingEvidence.some((id) => receivedIds.has(id));
+    const needsComparison = ["supported_discrepancy", "possible_discrepancy", "match"].includes(finding.classification);
+    if (finding.classification !== "unsupported" && (!needsComparison || hasComparisonPath) && !output.some((item) => item.category === finding.category)) output.push(finding);
   }
   if (output.length === 0) throw new Error("Nosana observations could not be reconciled into evidence-linked findings.");
   return output;
+}
+
+function readDamage(value: StageResult): { detail: string; evidenceId?: string } | null {
+  for (const path of ["physical_damage", "visible_damage", "damage", "condition.damage"]) {
+    const found = path.split(".").reduce<unknown>((current, key) => current && typeof current === "object" ? (current as Record<string, unknown>)[key] : undefined, value);
+    if (typeof found === "string" && isDamage(found)) return { detail: found };
+    if (found && typeof found === "object" && !Array.isArray(found)) {
+      for (const [evidenceId, detail] of Object.entries(found)) {
+        if (typeof detail === "string" && isDamage(detail)) return { detail, evidenceId };
+      }
+    }
+  }
+  return null;
+}
+
+function isDamage(value: string) {
+  return !/^(none|no|not visible|none visible|no damage|undamaged)[.!\s]*$/i.test(value.trim());
+}
+
+function humanize(value: string) {
+  return value.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 function readString(value: StageResult, paths: string[]) {

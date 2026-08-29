@@ -8,7 +8,7 @@ export async function GET() {
     mode: getClaimlyMode(),
     providers: {
       daytona: Boolean(process.env.DAYTONA_API_KEY),
-      nosana: Boolean(process.env.NOSANA_API_KEY && process.env.NOSANA_DEPLOYMENT_ID),
+      nosana: Boolean(process.env.NOSANA_DEPLOYMENT_ID && (process.env.NOSANA_API_KEY || process.env.NOSANA_INFERENCE_URL)),
     },
   });
 }
