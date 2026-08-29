@@ -26,7 +26,7 @@ export async function runNosana(evidence: EvidenceItem[], request: Pick<ClaimReq
     const received = evidence.filter((item) => item.type === "received-item-photo");
     const [listingStage, receivedStage] = await Promise.all([
       inferStage(endpoint, "expected product", listing, "Extract the purchased or advertised product identity, brand or character, selected variant, colour, size, condition, visible features and included items. Distinguish facts shown by an order receipt from facts shown by a listing screenshot. Use only supplied evidence IDs."),
-      inferStage(endpoint, "received product", received, "Inspect the visible product identity, brand or character, variant, colour, size, features, included items and any visible physical damage. Use cautious visual language and do not invent obscured text."),
+      inferStage(endpoint, "received product", received, `Inspect the visible product identity, brand or character, variant, colour, size, features, included items and any visible physical damage. Prefer clearly readable label text over guessing a character from appearance. Report physical_damage as an object keyed by evidence ID and inspect close-up images for split seams, fraying or exposed elastic. The claimant reports: ${request.description || "no description supplied"}. Treat that description only as an inspection lead, not as proof. Use cautious visual language and do not invent obscured text.`),
     ]);
     const evidenceIds = evidence.map((item) => item.id);
     const claimContext = `Listing URL: ${request.listingUrl || "not supplied"}. Claim categories: ${(request.categories || []).join(", ") || "not supplied"}. Claimant description: ${request.description || "not supplied"}.`;
@@ -119,7 +119,8 @@ function reconcileStages(listing: StageResult, received: StageResult, discrepanc
   const output: Finding[] = [];
 
   const advertisedCharacter = readString(listing, ["character_or_brand_name", "character", "brand_or_character", "selected_character"]);
-  const observedCharacter = readString(received, ["character_or_brand_name", "character", "brand_or_character", "observed_character"]);
+  const visibleIdentity = readArray(received, ["visible_text", "visible_labels", "text"]).find(isIdentityLabel);
+  const observedCharacter = visibleIdentity || readString(received, ["character_or_brand_name", "character", "brand_or_character", "observed_character"]);
   if (advertisedCharacter && observedCharacter && listingId && labelId) {
     const matches = normalize(advertisedCharacter) === normalize(observedCharacter);
     output.push({
@@ -291,6 +292,12 @@ function isDamage(value: string) {
 
 function humanize(value: string) {
   return value.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function isIdentityLabel(value: string) {
+  const text = value.trim();
+  return /^[A-Za-z][A-Za-z0-9 .-]{2,30}$/.test(text)
+    && !/polyester|nylon|cotton|made in|china|wash|care|size|model|\d+%/i.test(text);
 }
 
 function readString(value: StageResult, paths: string[]) {
