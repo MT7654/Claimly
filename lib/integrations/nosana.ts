@@ -178,8 +178,8 @@ function reconcileStages(listing: StageResult, received: StageResult, discrepanc
       supportingEvidence: condition ? [listingId, damageId] : [damageId],
       verificationStatus: "unsupported",
       explanation: condition && /new|undamaged/i.test(condition)
-        ? `The order identifies the item as ${condition}, while the submitted received-item photo appears to show ${damage.detail.toLowerCase()}.`
-        : `The submitted received-item photo appears to show ${damage.detail.toLowerCase()}.`,
+        ? `The order identifies the item as ${condition}, while the submitted received-item photo appears to show ${damage.detail.toLowerCase().replace(/[.!?]+$/, '')}.`
+        : `The submitted received-item photo appears to show ${damage.detail.toLowerCase().replace(/[.!?]+$/, '')}.`,
     });
   }
 
@@ -243,7 +243,7 @@ function reconcileStages(listing: StageResult, received: StageResult, discrepanc
   }
 
   const advertisedItems = readArray(listing, ["included_items", "includedItems", "advertisedProduct.includedItems"])
-    .filter((item) => !/^(power bank|product|device|item)$/i.test(item));
+    .filter((item) => !/^(power bank|product|device|item)$/i.test(item) && !/^\d+$/.test(item.trim()));
   const visibleItems = readArray(received, ["included_items", "includedItems", "receivedProduct.visibleIncludedItems"]);
   for (const item of advertisedItems) {
     if (!visibleItems.some((visible) => normalize(visible).includes(normalize(item))) && listingId && contentsId) {
