@@ -1,5 +1,5 @@
 import { getClaimlyMode } from "@/lib/config";
-import { demoReportBase, deterministicFindings } from "@/lib/demo";
+import { demoReportBase } from "@/lib/demo";
 import { normalizeUploadedEvidence } from "@/lib/evidence";
 import { prepareDaytona } from "@/lib/integrations/daytona";
 import { runNosana } from "@/lib/integrations/nosana";
@@ -31,11 +31,13 @@ export async function analyseClaim(request: ClaimRequest = {}): Promise<ClaimRep
   report.summary = "Claimly organized the submitted evidence and compared only the observations it could support.";
 
   const daytona = await prepareDaytona(report.caseId, report.listingUrl, report.evidence);
-  const nosana = await runNosana(report.evidence);
-  const verified = await daytona.verify(nosana.findings.length ? nosana.findings : deterministicFindings);
+  const nosana = await runNosana(report.evidence, request);
+  const verified = await daytona.verify(nosana.findings);
   report.findings = verifyFindings(verified.findings, report.evidence);
   report.providers = [verified.receipt, nosana.receipt];
   report.mode = report.providers.every((receipt) => receipt.mode === "live" && receipt.status === "success") ? "live" : "hybrid";
+  if (nosana.receipt.mode === "fallback") report.summary = "Automated visual analysis did not complete. Claimly preserved your submitted evidence without substituting demo findings.";
+
   report.missingEvidence = recommendations(report);
   finish(report);
   return report;

@@ -100,7 +100,7 @@ function verificationCode(findings: Finding[], evidence: EvidenceItem[]) {
   return `
     const findings = ${JSON.stringify(findings)};
     const evidenceIds = new Set(${JSON.stringify(evidence.map((item) => item.id))});
-    const listingIds = new Set(${JSON.stringify(evidence.filter((item) => item.type === "listing-screenshot").map((item) => item.id))});
+    const listingIds = new Set(${JSON.stringify(evidence.filter((item) => item.type === "listing-screenshot" || item.type === "order-receipt").map((item) => item.id))});
     const receivedIds = new Set(${JSON.stringify(evidence.filter((item) => item.type === "received-item-photo").map((item) => item.id))});
     const verified = findings.map((finding) => {
       const pathExists = finding.supportingEvidence.length > 0 && finding.supportingEvidence.every((id) => evidenceIds.has(id));

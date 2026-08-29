@@ -1,15 +1,14 @@
 import { getTimeout, withTimeout } from "@/lib/config";
-import { deterministicFindings } from "@/lib/demo";
-import type { EvidenceItem, Finding, ProviderReceipt } from "@/types/claim";
+import type { ClaimRequest, EvidenceItem, Finding, ProviderReceipt } from "@/types/claim";
 
 type StageResult = Record<string, unknown>;
 
-export async function runNosana(evidence: EvidenceItem[]): Promise<{ findings: Finding[]; receipt: ProviderReceipt }> {
+export async function runNosana(evidence: EvidenceItem[], request: Pick<ClaimRequest, "listingUrl" | "categories" | "description"> = {}): Promise<{ findings: Finding[]; receipt: ProviderReceipt }> {
   const started = Date.now();
   const apiKey = process.env.NOSANA_API_KEY;
   const deploymentId = process.env.NOSANA_DEPLOYMENT_ID;
   const configuredEndpoint = process.env.NOSANA_INFERENCE_URL;
-  if (!deploymentId || (!apiKey && !configuredEndpoint)) return fallback(started, "Nosana deployment ID and either an API key or inference URL are required.");
+  if (!deploymentId || (!apiKey && !configuredEndpoint)) return fallback(started, "Nosana deployment ID and either an API key or inference URL are required.", evidence, request);
 
   try {
     let endpoint = configuredEndpoint;
@@ -23,14 +22,15 @@ export async function runNosana(evidence: EvidenceItem[]): Promise<{ findings: F
     }
     if (!endpoint) throw new Error("Deployment is reachable but exposes no inference endpoint; configure NOSANA_INFERENCE_URL.");
 
-    const listing = evidence.filter((item) => item.type === "listing-screenshot");
+    const listing = evidence.filter((item) => item.type === "listing-screenshot" || item.type === "order-receipt");
     const received = evidence.filter((item) => item.type === "received-item-photo");
     const [listingStage, receivedStage] = await Promise.all([
-      inferStage(endpoint, "listing", listing, "Extract advertised model, colour, capacity and included items. Use only supplied evidence IDs."),
-      inferStage(endpoint, "received", received, "Inspect visible model text, colour, included items and damage. Use cautious visual language."),
+      inferStage(endpoint, "expected product", listing, "Extract the purchased or advertised product identity, brand or character, selected variant, colour, size, visible features and included items. Distinguish facts shown by an order receipt from facts shown by a listing screenshot. Use only supplied evidence IDs."),
+      inferStage(endpoint, "received product", received, "Inspect the visible product identity, brand or character, variant, colour, size, features, included items and any visible physical damage. Use cautious visual language and do not invent obscured text."),
     ]);
     const evidenceIds = evidence.map((item) => item.id);
-    const discrepancyStage = await inferText(endpoint, `Compare listing and received observations. Return one finding per compared attribute. Use only these classifications: supported_discrepancy, possible_discrepancy, match, unable_to_verify, unsupported. Every factual discrepancy or match must cite IDs from this set: ${evidenceIds.join(", ")}. Listing: ${JSON.stringify(listingStage)} Received: ${JSON.stringify(receivedStage)}`, evidenceIds);
+    const claimContext = `Listing URL: ${request.listingUrl || "not supplied"}. Claim categories: ${(request.categories || []).join(", ") || "not supplied"}. Claimant description: ${request.description || "not supplied"}.`;
+    const discrepancyStage = await inferText(endpoint, `Compare the expected-product and received-product observations for any product category, not only electronics. Check identity, brand or character, selected variant, colour, size, visible features, included items and condition when evidence permits. The claimant context indicates what to inspect but is not proof. Return one finding per compared attribute. Use only these classifications: supported_discrepancy, possible_discrepancy, match, unable_to_verify, unsupported. Every factual discrepancy or match must cite IDs from this set: ${evidenceIds.join(", ")}. ${claimContext} Expected product evidence: ${JSON.stringify(listingStage)} Received product evidence: ${JSON.stringify(receivedStage)}`, evidenceIds);
     const findings = reconcileStages(listingStage, receivedStage, discrepancyStage, evidence);
     return {
       findings,
@@ -45,7 +45,7 @@ export async function runNosana(evidence: EvidenceItem[]): Promise<{ findings: F
       },
     };
   } catch (error) {
-    return fallback(started, error instanceof Error ? error.message : "Unknown Nosana error");
+    return fallback(started, error instanceof Error ? error.message : "Unknown Nosana error", evidence, request);
   }
 }
 
@@ -66,12 +66,22 @@ async function infer(endpoint: string, prompt: string, images: string[], format:
       stream: false,
       format,
       messages: [{ role: "user", content: `${prompt}\nReturn JSON only.`, images }],
-      options: { temperature: 0, num_predict: 700, num_ctx: 8192 },
+      options: { temperature: 0, num_predict: 1600, num_ctx: 8192 },
     }),
   }), timeout, "Nosana inference");
   if (!response.ok) throw new Error(`Inference returned HTTP ${response.status}.`);
   const body = await response.json() as { message?: { content?: string } };
-  return JSON.parse(body.message?.content || "{}") as StageResult;
+  return parseModelJson(body.message?.content || "{}");
+}
+
+function parseModelJson(content: string): StageResult {
+  const cleaned = content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  try { return JSON.parse(cleaned) as StageResult; } catch {
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    if (start >= 0 && end > start) return JSON.parse(cleaned.slice(start, end + 1)) as StageResult;
+    throw new Error("Nosana returned incomplete JSON.");
+  }
 }
 
 function normalizeFindings(result: StageResult): Finding[] {
@@ -235,18 +245,44 @@ function findingsSchema(evidenceIds: string[]) { return {
   required: ["findings"],
 } as const; }
 
-function fallback(started: number, reason: string) {
+function fallback(started: number, reason: string, evidence: EvidenceItem[], request: Pick<ClaimRequest, "categories">) {
   return {
-    findings: structuredClone(deterministicFindings),
+    findings: fallbackFindings(evidence, request.categories),
     receipt: {
       provider: "nosana" as const,
       label: "GPU multimodal product analysis",
       mode: "fallback" as const,
       status: "failed" as const,
       durationMs: Date.now() - started,
-      detail: `Deterministic analysis retained after Nosana was unavailable: ${reason.slice(0, 120)}`,
+      detail: `Claim-specific safe fallback used after Nosana was unavailable: ${reason.slice(0, 120)}`,
     },
   };
+}
+
+function fallbackFindings(evidence: EvidenceItem[], categories: ClaimRequest["categories"]): Finding[] {
+  const expected = evidence.find((item) => item.type === "listing-screenshot") || evidence.find((item) => item.type === "order-receipt");
+  const received = evidence.find((item) => item.type === "received-item-photo");
+  const paths = [expected?.id, received?.id].filter((item): item is string => Boolean(item));
+  const labels = {
+    wrong_product: ["Product identity", "product_identity"],
+    wrong_variant: ["Selected variant", "variant"],
+    missing_component: ["Included components", "missing_component"],
+    visible_difference: ["Visible appearance", "visible_difference"],
+    visible_defect: ["Visible condition", "visible_defect"],
+  } as const;
+  const requested = categories?.length ? categories : ["visible_difference" as const];
+  return requested.map((category, index) => ({
+    id: `FALLBACK-${String(index + 1).padStart(3, "0")}`,
+    title: labels[category][0],
+    category: labels[category][1],
+    advertised: expected ? "See submitted listing or order evidence" : null,
+    observed: received ? "See submitted received-item photographs" : null,
+    classification: "unable_to_verify",
+    confidence: 0,
+    supportingEvidence: paths,
+    verificationStatus: "unsupported",
+    explanation: "Automated visual analysis did not complete, so Claimly preserved the submitted evidence without substituting demo observations or asserting a product discrepancy.",
+  }));
 }
 
 function findEndpoint(value: unknown): string | undefined {
