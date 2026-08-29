@@ -97,7 +97,7 @@ Expected indicators:
 - performs separate listing and received-item stages;
 - performs a third cross-evidence comparison stage;
 - sends inline images to the Ollama-compatible vision endpoint;
-- requests JSON, normalises the strict classification enum, clamps confidence, and attaches evidence IDs;
+- requests JSON, normalises the strict classification enum, and attaches evidence IDs; confidence is clamped during final verification in `lib/verification.ts`;
 - returns the actual deployment ID in a live receipt;
 - returns a clearly labelled fallback if configuration, lookup, inference or parsing fails.
 
@@ -107,8 +107,7 @@ Inspect `lib/orchestrator.ts → analyseClaim()`:
 
 ```text
 prepareDaytona
-  → runNosana
-  → local strict normalisation
+  → runNosana (strict in-adapter normalisation)
   → daytona.verify
   → final verification
   → readiness scoring
